@@ -80,9 +80,7 @@ void OSMTileLayer::setOnline(bool online) {
     queue_.clear();
     queuedKeys_.clear();
     failedKeys_.clear();
-    const auto oldKeys = items_.keys();
-    for (const QString& key : oldKeys)
-        delete items_.take(key);
+    clearTileItems();
     refresh();
 }
 
@@ -97,9 +95,7 @@ void OSMTileLayer::setCacheOnly(bool cacheOnly) {
     queue_.clear();
     queuedKeys_.clear();
     failedKeys_.clear();
-    const auto oldKeys = items_.keys();
-    for (const QString& key : oldKeys)
-        delete items_.take(key);
+    clearTileItems();
     refresh();
 }
 
@@ -108,9 +104,7 @@ bool OSMTileLayer::isOnline() const { return online_; }
 void OSMTileLayer::setOfflineDirectory(const QString& directory) {
     offlineDirectory_ = directory;
     failedKeys_.clear();
-    const auto oldKeys = items_.keys();
-    for (const QString& key : oldKeys)
-        delete items_.take(key);
+    clearTileItems();
     refresh();
 }
 
@@ -120,9 +114,7 @@ void OSMTileLayer::setTileUrlTemplate(const QString& urlTemplate) {
     if (!urlTemplate.trimmed().isEmpty()) {
         tileUrlTemplate_ = urlTemplate.trimmed();
         failedKeys_.clear();
-        const auto oldKeys = items_.keys();
-        for (const QString& key : oldKeys)
-            delete items_.take(key);
+        clearTileItems();
         refresh();
     }
 }
@@ -207,8 +199,6 @@ void OSMTileLayer::enqueueTile(const Tile& tile) {
 
 void OSMTileLayer::removeUnusedTiles(const QSet<QString>& visibleKeys)
 {
-    QList<QGraphicsPixmapItem*> obsoleteItems;
-
     for (auto it = items_.begin(); it != items_.end();) {
         if (visibleKeys.contains(it.key())) {
             ++it;
@@ -218,28 +208,8 @@ void OSMTileLayer::removeUnusedTiles(const QSet<QString>& visibleKeys)
         QGraphicsPixmapItem* item = it.value();
         it = items_.erase(it);
 
-        if (item && !pendingDeletion_.contains(item)) {
-            pendingDeletion_.insert(item);
-            obsoleteItems.push_back(item);
-        }
+        scheduleTileItemDeletion(item);
     }
-
-    if (obsoleteItems.isEmpty())
-        return;
-
-    // Detach obsolete items now, but defer their destruction until
-    // the current event processing has completed.
-    for (QGraphicsPixmapItem* item : obsoleteItems) {
-        if (item->scene())
-            item->scene()->removeItem(item);
-    }
-
-    QTimer::singleShot(0, this, [this, obsoleteItems]() {
-        for (QGraphicsPixmapItem* item : obsoleteItems) {
-            pendingDeletion_.remove(item);
-            delete item;
-        }
-        });
 }
 
 void OSMTileLayer::refresh() {
@@ -370,4 +340,35 @@ void OSMTileLayer::onReplyFinished()
 
     if ((online_ || cacheOnly_) && !queue_.isEmpty() && !queueTimer_->isActive())
         queueTimer_->start();
+}
+
+void OSMTileLayer::scheduleTileItemDeletion(QGraphicsPixmapItem* item)
+{
+    if (!item || pendingDeletion_.contains(item))
+        return;
+
+    pendingDeletion_.insert(item);
+
+    // Do not modify the scene here. Defer both detachment and
+    // destruction until the current event handler has returned.
+    QTimer::singleShot(0, this, [this, item]() {
+        if (!pendingDeletion_.contains(item))
+            return;
+
+        pendingDeletion_.remove(item);
+
+        if (item->scene())
+            item->scene()->removeItem(item);
+
+        delete item;
+        });
+}
+
+void OSMTileLayer::clearTileItems()
+{
+    const auto items = items_.values();
+    items_.clear();
+
+    for (QGraphicsPixmapItem* item : items)
+        scheduleTileItemDeletion(item);
 }

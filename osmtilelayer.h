@@ -49,6 +49,9 @@ private:
     void enqueueTile(const Tile& tile);
     void removeUnusedTiles(const QSet<QString>& visibleKeys);
 
+    void scheduleTileItemDeletion(QGraphicsPixmapItem* item);
+    void clearTileItems();
+
     QGraphicsScene* scene_;
     QGraphicsView* view_;
     QNetworkAccessManager network_;
