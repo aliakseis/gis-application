@@ -43,6 +43,29 @@ OSMTileLayer::OSMTileLayer(QGraphicsScene* scene, QGraphicsView* view, QObject* 
     connect(queueTimer_, &QTimer::timeout, this, &OSMTileLayer::processQueue);
 }
 
+OSMTileLayer::~OSMTileLayer()
+{
+    if (queueTimer_)
+        queueTimer_->stop();
+
+    // Prevent callbacks from accessing members while they are being
+    // destroyed, or accessing the scene after its destruction.
+    const auto activeReplies = replies_.keys();
+
+    for (QNetworkReply* reply : activeReplies) {
+        if (!reply)
+            continue;
+
+        disconnect(reply, nullptr, this, nullptr);
+        reply->abort();
+    }
+
+    replies_.clear();
+    queue_.clear();
+    queuedKeys_.clear();
+    inFlightKeys_.clear();
+}
+
 void OSMTileLayer::setOnline(bool online) {
     if (online_ == online && !cacheOnly_)
         return;
@@ -264,14 +287,25 @@ void OSMTileLayer::processQueue() {
     }
 }
 
-void OSMTileLayer::onReplyFinished() {
+void OSMTileLayer::onReplyFinished()
+{
     QNetworkReply* reply = qobject_cast<QNetworkReply*>(sender());
     if (!reply)
         return;
 
-    const Tile tile = replies_.take(reply);
+    auto it = replies_.find(reply);
+    if (it == replies_.end()) {
+        reply->deleteLater();
+        return;
+    }
+
+    const Tile tile = it.value();
+    replies_.erase(it);
+
     inFlightKeys_.remove(tile.key);
-    --activeRequests_;
+    if (activeRequests_ > 0)
+        --activeRequests_;
+
     if (reply->error() == QNetworkReply::OperationCanceledError && visibleKeys_.contains(tile.key)) {
         enqueueTile(tile);
     } else if ((online_ || cacheOnly_) && visibleKeys_.contains(tile.key)) {

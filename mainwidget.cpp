@@ -91,7 +91,13 @@ MainWidget::MainWidget(QWidget *parent)
     osmTileLayer_->refresh();
 }
 
-MainWidget::~MainWidget() { delete ui; }
+MainWidget::~MainWidget()
+{
+    delete osmTileLayer_;
+    osmTileLayer_ = nullptr;
+
+    delete ui;
+}
 
 bool MainWidget::eventFilter(QObject *target, QEvent *event) {
     if (target == ui->graphicsView->verticalScrollBar() && event->type() == QEvent::Wheel) {

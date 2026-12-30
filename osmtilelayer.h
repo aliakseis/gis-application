@@ -21,6 +21,7 @@ class OSMTileLayer : public QObject {
     Q_OBJECT
 public:
     explicit OSMTileLayer(QGraphicsScene* scene, QGraphicsView* view, QObject* parent = nullptr);
+    ~OSMTileLayer() override;
 
     void setOnline(bool online);
     void setCacheOnly(bool cacheOnly);
