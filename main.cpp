@@ -5,6 +5,9 @@
 
 int main(int argc, char *argv[]) {
     QApplication a(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("GISApplication"));
+    QCoreApplication::setApplicationName(QStringLiteral("GIS-Application"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("1.0"));
 
 #ifdef Q_OS_LINUX
     // Need for correct work std::atof function on Linux

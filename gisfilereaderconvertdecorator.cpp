@@ -32,6 +32,8 @@ bool GisFileReaderConvertDecorator::readFile() {
 }
 
 bool GisFileReaderConvertDecorator::readFile(const std::string &filename) {
+    if (!gisFileReader_)
+        return false;
     gisFileReader_->setFilename(filename);
     return readFile();
 }
@@ -55,6 +57,11 @@ void GisFileReaderConvertDecorator::fillDecoratorEntities() {
         for (const auto &fieldsIter : entityIter.fields()) {
             entities_.back().addField(fieldsIter);
         }
+    }
+
+    if (xValues.empty() || yValues.empty()) {
+        minX_ = maxX_ = minY_ = maxY_ = 0.0;
+        return;
     }
 
     minX_ = *xValues.begin();

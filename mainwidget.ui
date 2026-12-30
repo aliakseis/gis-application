@@ -77,6 +77,39 @@
       </widget>
      </item>
      <item>
+      <widget class="QLabel" name="labelMapSource">
+       <property name="text">
+        <string>Base map</string>
+       </property>
+      </widget>
+     </item>
+     <item>
+      <widget class="QComboBox" name="comboMapSource">
+       <item>
+        <property name="text">
+         <string>Online OpenStreetMap</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>Offline (cached tiles)</string>
+        </property>
+       </item>
+       <item>
+        <property name="text">
+         <string>Offline XYZ tile folder</string>
+        </property>
+       </item>
+      </widget>
+     </item>
+     <item>
+      <widget class="QPushButton" name="pushOfflineTiles">
+       <property name="text">
+        <string>Select offline tile folder...</string>
+       </property>
+      </widget>
+     </item>
+     <item>
       <widget class="QGroupBox" name="groupBox">
        <property name="sizePolicy">
         <sizepolicy hsizetype="Preferred" vsizetype="Preferred">

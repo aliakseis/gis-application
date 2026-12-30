@@ -4,6 +4,8 @@ A lightweight Qt-based GIS viewer and processing tool for working with ESRI Shap
 
 The application provides:
 
+- Online OpenStreetMap base maps with local HTTP caching
+- Offline cached tiles and XYZ raster tile folders
 - GIS file loading
 - Coordinate conversion
 - Polygon visualization
@@ -75,18 +77,70 @@ class GisCoordinatesConverterSimple
 
 Supports:
 
-- Geographic coordinate transformation
-- Reverse transformation
-- Custom map center definition
+- WGS84 longitude/latitude to Web Mercator (EPSG:3857)
+- Reverse transformation from EPSG:3857 to longitude/latitude
+- Shared projected coordinates for OSM tiles and GIS overlays
 
-The user can specify:
-
-- Center longitude
-- Center latitude
-
-and the map is reprojected around that point.
+The center longitude and latitude fields reposition the map view; they do not
+change the projection.
 
 ---
+
+
+## OpenStreetMap Base Map
+
+The viewer can display OpenStreetMap raster tiles underneath the existing SHP/TAB
+vector overlays. The map uses the Web Mercator projection (EPSG:3857), while the
+GIS readers continue to return longitude/latitude coordinates in degrees and the
+coordinate-conversion decorator projects them for display.
+
+### Online mode
+
+- Select **Online OpenStreetMap** in the **Base map** selector.
+- Tiles are requested only for the current map viewport.
+- Requests are asynchronous and limited to two concurrent downloads.
+- Qt's `QNetworkDiskCache` stores responses in the application's cache directory
+  (up to 512 MiB) and honours HTTP cache metadata.
+- The map displays the required OpenStreetMap attribution link.
+
+The default tile endpoint is `https://tile.openstreetmap.org/{z}/{x}/{y}.png`.
+It is intended for normal interactive viewing, not bulk downloading. Do not add
+pre-fetching or an offline-area download function for this endpoint. See the
+[OpenStreetMap tile usage policy](https://operations.osmfoundation.org/policies/tiles/).
+
+### Offline mode
+
+- Select **Offline (cached tiles)** to show tiles already present in the application's
+  HTTP disk cache. This mode makes no network requests and only covers locations
+  and zoom levels previously viewed while online.
+- Select **Offline XYZ tile folder** and choose a directory containing tiles in the
+  standard XYZ directory layout:
+
+```text
+<tile-folder>/
+  0/0/0.png
+  1/0/0.png
+  1/1/0.png
+  ...
+  14/8192/5370.png
+```
+
+PNG, JPG, and JPEG tile files are supported. The folder should contain tiles generated
+from OSM data by a self-hosted tile renderer or supplied by a provider whose
+terms explicitly permit offline storage and use. The application does not bulk
+download tiles from the public OSM tile server.
+
+### Projection and source-data assumptions
+
+The Web Mercator converter expects the input geometries to be WGS84 geographic
+longitude/latitude coordinates (degrees), matching the assumption made by the
+original application. The current SHP/TAB readers do not inspect `.prj` or TAB
+coordinate-system metadata and do not reproject arbitrary projected datasets.
+Such datasets must be converted to WGS84 longitude/latitude before loading.
+
+The existing trajectory, clipping, and vector rendering tools remain available.
+Coordinates in the graphics scene are now EPSG:3857 metres; the geographic
+coordinate fields continue to show longitude and latitude.
 
 ## Polygon Clipping
 

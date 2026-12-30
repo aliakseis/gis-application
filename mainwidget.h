@@ -6,6 +6,7 @@
 #include "giscoordinatesconvertersimple.h"
 #include "gisfilereaderconvertdecorator.h"
 #include "gisfilereaders.h"
+#include "osmtilelayer.h"
 
 namespace Ui {
 class MainWidget;
@@ -16,6 +17,8 @@ class QGraphicsPolygonItem;
 class QGraphicsLineItem;
 class QGraphicsRectItem;
 class QGraphicsEllipseItem;
+class QLabel;
+class QTimer;
 
 class MainWidget : public QWidget {
 
@@ -37,6 +40,8 @@ class MainWidget : public QWidget {
     void on_radioTrajectory_clicked();
     void on_radioClipping_clicked();
     void on_pushRestoreMap_clicked();
+    void on_comboMapSource_currentIndexChanged(int index);
+    void on_pushOfflineTiles_clicked();
 
    private:
     void windowToCenter();
@@ -60,6 +65,8 @@ class MainWidget : public QWidget {
     void clearClippingRectangleLines();
     void showCursorCoordinates(const QPoint &point);
     void redrawMapAfterChangeCenter();
+    void scheduleTileRefresh();
+    void updateAttributionPosition();
 
     Ui::MainWidget *ui;
     GisFileReaderConvertDecorator *readerConvertDecorator_;
@@ -76,4 +83,8 @@ class MainWidget : public QWidget {
     QGraphicsEllipseItem *trajectoryEndItem_;
     QGraphicsLineItem *trajectoryLineItem_;
     Mode mode_;
+    OSMTileLayer *osmTileLayer_;
+    QLabel *attributionLabel_;
+    QTimer *tileRefreshTimer_;
+    QString offlineTileDirectory_;
 };

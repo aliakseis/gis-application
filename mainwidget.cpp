@@ -2,7 +2,7 @@
 
 #include "ui_mainwidget.h"
 
-#include "gavector.h"
+#include "giscoordinatesconverterwebmercator.h"
 
 #include <QDebug>
 #include <QDoubleValidator>
@@ -11,9 +11,13 @@
 #include <QFileDialog>
 #include <QStyle>
 #include <QScreen>
+#include <QLabel>
+#include <QTimer>
+#include <QDir>
 
-static const int converterDefaultZoneNum_ = 35;
-static const bool converterDefaultIsNorth_ = true;
+#include <algorithm>
+#include <cmath>
+
 static constexpr double mapCenterDefaultLongitude = 27;
 static constexpr double mapCenterDefaultLatitude = 51;
 
@@ -27,7 +31,10 @@ MainWidget::MainWidget(QWidget *parent)
       trajectoryBeginItem_(nullptr),
       trajectoryEndItem_(nullptr),
       trajectoryLineItem_(nullptr),
-      mode_(ModeTrajectorySelecting) {
+      mode_(ModeTrajectorySelecting),
+      osmTileLayer_(nullptr),
+      attributionLabel_(nullptr),
+      tileRefreshTimer_(new QTimer(this)) {
     ui->setupUi(this);
     windowToCenter();
 
@@ -35,7 +42,7 @@ MainWidget::MainWidget(QWidget *parent)
     ui->radioClipping->setChecked(false);
 
     ui->lineGeoCenterLong->setValidator(new QDoubleValidator(-180, 180, 5));
-    ui->lineGeoCenterLat->setValidator(new QDoubleValidator(-90, 90, 5));
+    ui->lineGeoCenterLat->setValidator(new QDoubleValidator(-85.05112878, 85.05112878, 5));
 
     ui->lineGeoCenterLong->setText(QString::number(mapCenterDefaultLongitude, 'f', 5));
     ui->lineGeoCenterLat->setText(QString::number(mapCenterDefaultLatitude, 'f', 5));
@@ -43,6 +50,8 @@ MainWidget::MainWidget(QWidget *parent)
     updateConverter(mapCenterDefaultLongitude, mapCenterDefaultLatitude);
 
     ui->graphicsView->setScene(scene_);
+    constexpr double halfWorld = 20037508.342789244;
+    scene_->setSceneRect(-halfWorld, -halfWorld, halfWorld * 2.0, halfWorld * 2.0);
     ui->graphicsView->setSceneRect(scene_->sceneRect());
 
     ui->graphicsView->verticalScrollBar()->installEventFilter(this);
@@ -52,7 +61,34 @@ MainWidget::MainWidget(QWidget *parent)
     ui->graphicsView->setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform |
                                      QPainter::TextAntialiasing);
 
-    ui->graphicsView->setTransform(QTransform(1, 0, 0, 0, -1, 0, 0, 0, 1));
+    // Scene units are metres. A 0.25 scale gives a useful city-level initial
+    // view (approximately OSM zoom 15) while retaining north-up orientation.
+    ui->graphicsView->setTransform(QTransform(0.25, 0, 0, 0, -0.25, 0, 0, 0, 1));
+    ui->graphicsView->setTransformationAnchor(QGraphicsView::AnchorUnderMouse);
+
+    osmTileLayer_ = new OSMTileLayer(scene_, ui->graphicsView, this);
+    tileRefreshTimer_->setSingleShot(true);
+    tileRefreshTimer_->setInterval(90);
+    connect(tileRefreshTimer_, &QTimer::timeout, osmTileLayer_, &OSMTileLayer::refresh);
+    connect(ui->graphicsView->horizontalScrollBar(), &QScrollBar::valueChanged,
+            this, &MainWidget::scheduleTileRefresh);
+    connect(ui->graphicsView->verticalScrollBar(), &QScrollBar::valueChanged,
+            this, &MainWidget::scheduleTileRefresh);
+
+    attributionLabel_ = new QLabel(
+        QStringLiteral("<a href=\"https://www.openstreetmap.org/copyright\">&copy; OpenStreetMap contributors</a>"),
+        ui->graphicsView->viewport());
+    attributionLabel_->setTextFormat(Qt::RichText);
+    attributionLabel_->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    attributionLabel_->setOpenExternalLinks(true);
+    attributionLabel_->setStyleSheet(QStringLiteral("QLabel { background: rgba(255,255,255,220); padding: 3px 5px; }"));
+    attributionLabel_->adjustSize();
+    updateAttributionPosition();
+
+    const GAPoint initialCenter = GisCoordinatesConverterWebMercator().transformCoordinate(
+        GAPoint(mapCenterDefaultLongitude, mapCenterDefaultLatitude));
+    ui->graphicsView->centerOn(initialCenter.x(), initialCenter.y());
+    osmTileLayer_->refresh();
 }
 
 MainWidget::~MainWidget() { delete ui; }
@@ -62,7 +98,12 @@ bool MainWidget::eventFilter(QObject *target, QEvent *event) {
         return processEventScrollBarWheel(event);
     }
     if (target == ui->graphicsView->viewport()) {
-        return processEventViewportMouse(event);
+        if (event->type() == QEvent::Resize)
+            updateAttributionPosition();
+        const bool handled = processEventViewportMouse(event);
+        if (event->type() == QEvent::Resize)
+            scheduleTileRefresh();
+        return handled;
     }
 
     return QWidget::eventFilter(target, event);
@@ -70,13 +111,22 @@ bool MainWidget::eventFilter(QObject *target, QEvent *event) {
 
 bool MainWidget::processEventScrollBarWheel(QEvent *event) {
     auto *wheelEvent = static_cast<QWheelEvent *>(event);
-    double scale = wheelEvent->delta() > 0 ? 1.1 : 0.9;
+    double scale = wheelEvent->angleDelta().y() > 0 ? 1.2 : 1.0 / 1.2;
     ui->graphicsView->scale(scale, scale);
+    scheduleTileRefresh();
 
     return true;
 }
 
 bool MainWidget::processEventViewportMouse(QEvent *event) {
+    if (event->type() == QEvent::Wheel) {
+        auto *wheelEvent = static_cast<QWheelEvent *>(event);
+        const double factor = wheelEvent->angleDelta().y() > 0 ? 1.2 : 1.0 / 1.2;
+        ui->graphicsView->scale(factor, factor);
+        scheduleTileRefresh();
+        return true;
+    }
+
     static int lastMousePressPosX;
     static int lastMousePressPosY;
     static ulong mousePressTimestamp;
@@ -89,7 +139,10 @@ bool MainWidget::processEventViewportMouse(QEvent *event) {
     if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease ||
         event->type() == QEvent::MouseMove) {
         auto *mouseEvent = static_cast<QMouseEvent *>(event);
-        if (mouseEvent->button() == Qt::LeftButton) {
+        const bool leftButtonEvent = mouseEvent->type() == QEvent::MouseMove
+                                         ? (mouseEvent->buttons() & Qt::LeftButton)
+                                         : mouseEvent->button() == Qt::LeftButton;
+        if (leftButtonEvent || mouseEvent->type() == QEvent::MouseMove) {
             switch (mouseEvent->type()) {
                 case QEvent::MouseButtonPress:
                     isMousePressed = true;
@@ -100,6 +153,7 @@ bool MainWidget::processEventViewportMouse(QEvent *event) {
                     break;
                 case QEvent::MouseButtonRelease:
                     isMousePressed = false;
+                    scheduleTileRefresh();
 
                     if (mouseEvent->timestamp() - mousePressTimestamp < thresholdTime) {
                         switch (mode_) {
@@ -126,6 +180,7 @@ bool MainWidget::processEventViewportMouse(QEvent *event) {
                             ui->graphicsView->horizontalScrollBar()->value() - deltaX);
                         ui->graphicsView->verticalScrollBar()->setValue(
                             ui->graphicsView->verticalScrollBar()->value() - deltaY);
+                        scheduleTileRefresh();
 
                         lastMousePressPosX = mouseEvent->x();
                         lastMousePressPosY = mouseEvent->y();
@@ -171,13 +226,14 @@ void MainWidget::windowToCenter() {
 void MainWidget::drawMap() {
     QPen pen(QColor(0x635c44), 2);
     pen.setCosmetic(true);
+    QColor polygonFill(0xb5, 0xa8, 0x7c, 85);
 
     for (const GisEntity &entity : readerConvertDecorator_->entities()) {
         QPolygonF poly;
         for (const GAPoint &point : entity.points()) {
             poly.push_back(QPointF(point.x(), point.y()));
         }
-        mapItems_.push_back(scene_->addPolygon(poly, pen, QBrush(QRgb(0xb5a87c))));
+        mapItems_.push_back(scene_->addPolygon(poly, pen, QBrush(polygonFill)));
     }
 }
 
@@ -210,8 +266,13 @@ void MainWidget::clearTrajectoryItems() {
 void MainWidget::fitViewUnderCurrentMap() {
     QRectF mapRect(QPointF(readerConvertDecorator_->minX(), readerConvertDecorator_->minY()),
                    QPointF(readerConvertDecorator_->maxX(), readerConvertDecorator_->maxY()));
+    if (mapRect.isNull() || mapRect.isEmpty()) {
+        scheduleTileRefresh();
+        return;
+    }
 
     ui->graphicsView->fitInView(mapRect, Qt::KeepAspectRatio);
+    scheduleTileRefresh();
 
     // drawCurrentMapBoundingRect();
 
@@ -240,7 +301,8 @@ void MainWidget::readMap(const QString &filename) {
     }
 
     readerConvertDecorator_->setGisFileReader(fileReader);
-    readerConvertDecorator_->readFile();
+    if (!readerConvertDecorator_->readFile())
+        qDebug() << "Error reading GIS file:" << filename;
 
     for (auto &entity : readerConvertDecorator_->entities()) {
         qDebug() << QString::fromStdString(entity.fieldsToString()) << entity.points().size();
@@ -335,16 +397,45 @@ void MainWidget::updateTrajectoryDataGui() {
     ui->lineGeoLong->setText(QString::number(trajectoryPointBeginGeo.x(), 'f', 5));
     ui->lineGeoLat->setText(QString::number(trajectoryPointBeginGeo.y(), 'f', 5));
 
-    ui->lineDistance->setText(
-        QString::number(trajectoryPointBegin_.distance(trajectoryPointEnd_), 'f', 5));
-    ui->lineHeadingAngle->setText(
-        QString::number(GAVector(trajectoryPointBegin_, trajectoryPointEnd_).angleHeading()));
+    if (!trajectoryEndItem_) {
+        ui->lineDistance->clear();
+        ui->lineHeadingAngle->clear();
+        return;
+    }
+
+    const GAPoint trajectoryPointEndGeo =
+        readerConvertDecorator_->coordinatesConverter()->transformCoordinateBack(trajectoryPointEnd_);
+
+    constexpr double earthRadiusMeters = 6371008.8;
+    constexpr double degreesToRadians = 3.14159265358979323846 / 180.0;
+    const double latitude1 = trajectoryPointBeginGeo.y() * degreesToRadians;
+    const double latitude2 = trajectoryPointEndGeo.y() * degreesToRadians;
+    const double deltaLatitude = latitude2 - latitude1;
+    const double deltaLongitude =
+        (trajectoryPointEndGeo.x() - trajectoryPointBeginGeo.x()) * degreesToRadians;
+    const double haversine = std::sin(deltaLatitude / 2.0) * std::sin(deltaLatitude / 2.0) +
+        std::cos(latitude1) * std::cos(latitude2) *
+        std::sin(deltaLongitude / 2.0) * std::sin(deltaLongitude / 2.0);
+    const double haversineClamped = std::max(0.0, std::min(1.0, haversine));
+    const double distance = 2.0 * earthRadiusMeters *
+        std::atan2(std::sqrt(haversineClamped), std::sqrt(1.0 - haversineClamped));
+
+    const double bearingY = std::sin(deltaLongitude) * std::cos(latitude2);
+    const double bearingX = std::cos(latitude1) * std::sin(latitude2) -
+        std::sin(latitude1) * std::cos(latitude2) * std::cos(deltaLongitude);
+    double heading = std::atan2(bearingY, bearingX) / degreesToRadians;
+    heading = std::fmod(heading + 360.0, 360.0);
+
+    ui->lineDistance->setText(QString::number(distance, 'f', 2));
+    ui->lineHeadingAngle->setText(QString::number(heading, 'f', 2));
 }
 
 void MainWidget::updateConverter(double mapCenterLongitude, double mapCenterLatitude) {
-    readerConvertDecorator_->setCoordinatesConverter(
-        new GisCoordinatesConverterSimple(mapCenterLongitude, mapCenterLatitude));
-    readerConvertDecorator_->readFile();
+    Q_UNUSED(mapCenterLongitude);
+    Q_UNUSED(mapCenterLatitude);
+    readerConvertDecorator_->setCoordinatesConverter(new GisCoordinatesConverterWebMercator);
+    if (readerConvertDecorator_->gisFileReader())
+        readerConvertDecorator_->readFile();
 }
 
 void MainWidget::updateConverter() {
@@ -368,9 +459,13 @@ void MainWidget::showCursorCoordinates(const QPoint &point) {
 }
 
 void MainWidget::redrawMapAfterChangeCenter() {
-    updateConverter();
-    clearMap();
-    drawMap();
+    const double longitude = ui->lineGeoCenterLong->text().toDouble();
+    const double latitude = ui->lineGeoCenterLat->text().toDouble();
+    if (longitude < -180.0 || longitude > 180.0 || latitude < -85.05112878 || latitude > 85.05112878)
+        return;
+    const GAPoint center = GisCoordinatesConverterWebMercator().transformCoordinate(GAPoint(longitude, latitude));
+    ui->graphicsView->centerOn(center.x(), center.y());
+    scheduleTileRefresh();
 }
 void MainWidget::on_lineGeoCenterLong_editingFinished() { redrawMapAfterChangeCenter(); }
 
@@ -384,6 +479,54 @@ void MainWidget::on_radioTrajectory_clicked() {
 void MainWidget::on_radioClipping_clicked() {
     mode_ = ModeMapClipping;
     clearTrajectoryItems();
+}
+
+void MainWidget::on_comboMapSource_currentIndexChanged(int index) {
+    if (!osmTileLayer_)
+        return;
+    if (index == 0) {
+        osmTileLayer_->setOnline(true);
+    } else if (index == 1) {
+        osmTileLayer_->setCacheOnly(true);
+    } else {
+        if (offlineTileDirectory_.isEmpty()) {
+            on_pushOfflineTiles_clicked();
+            if (offlineTileDirectory_.isEmpty()) {
+                ui->comboMapSource->setCurrentIndex(0);
+                return;
+            }
+        }
+        osmTileLayer_->setOnline(false);
+        osmTileLayer_->setOfflineDirectory(offlineTileDirectory_);
+    }
+    scheduleTileRefresh();
+}
+
+void MainWidget::on_pushOfflineTiles_clicked() {
+    const QString directory = QFileDialog::getExistingDirectory(
+        this, QStringLiteral("Select offline XYZ tile directory"), offlineTileDirectory_);
+    if (directory.isEmpty())
+        return;
+    if (!QDir(directory).exists())
+        return;
+    offlineTileDirectory_ = directory;
+    osmTileLayer_->setOnline(false);
+    osmTileLayer_->setOfflineDirectory(directory);
+    ui->comboMapSource->setCurrentIndex(2);
+}
+
+void MainWidget::scheduleTileRefresh() {
+    if (tileRefreshTimer_)
+        tileRefreshTimer_->start();
+}
+
+void MainWidget::updateAttributionPosition() {
+    if (!attributionLabel_ || !ui->graphicsView)
+        return;
+    const int margin = 6;
+    attributionLabel_->move(ui->graphicsView->viewport()->width() - attributionLabel_->width() - margin,
+                            ui->graphicsView->viewport()->height() - attributionLabel_->height() - margin);
+    attributionLabel_->raise();
 }
 
 void MainWidget::on_pushRestoreMap_clicked() {
