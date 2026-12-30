@@ -146,24 +146,43 @@ bool OSMTileLayer::loadOfflineTile(const Tile& tile, QPixmap* pixmap) const {
     return pixmap->load(jpeg);
 }
 
-void OSMTileLayer::displayTile(const Tile& tile, const QPixmap& pixmap) {
-    if (pixmap.isNull())
+void OSMTileLayer::displayTile(const Tile& tile, const QPixmap& pixmap)
+{
+    if (pixmap.isNull() || !scene_)
+        return;
+
+    // Ignore results from requests that are no longer relevant.
+    if (!visibleKeys_.contains(tile.key))
         return;
 
     QGraphicsPixmapItem* item = items_.value(tile.key, nullptr);
+
+    if (item) {
+        // Do not reuse an item that is no longer attached to our scene.
+        if (item->scene() != scene_) {
+            items_.remove(tile.key);
+            item = nullptr;
+        }
+    }
+
     if (!item) {
         item = scene_->addPixmap(pixmap);
         item->setZValue(-100000.0);
         items_.insert(tile.key, item);
-    } else {
+    }
+    else {
         item->setPixmap(pixmap);
     }
 
-    const double tileSize = earthCircumference / std::pow(2.0, tile.z);
+    const double tileSize =
+        earthCircumference / std::pow(2.0, tile.z);
+
     const double left = -halfWorld + tile.x * tileSize;
     const double top = halfWorld - tile.y * tileSize;
+
     QTransform transform;
     transform.scale(tileSize / tilePixels, -tileSize / tilePixels);
+
     item->setTransform(transform);
     item->setPos(left, top);
 }
@@ -186,13 +205,41 @@ void OSMTileLayer::enqueueTile(const Tile& tile) {
     queuedKeys_.insert(tile.key);
 }
 
-void OSMTileLayer::removeUnusedTiles(const QSet<QString>& visibleKeys) {
-    const auto keys = items_.keys();
-    for (const QString& key : keys) {
-        if (!visibleKeys.contains(key)) {
-            delete items_.take(key);
+void OSMTileLayer::removeUnusedTiles(const QSet<QString>& visibleKeys)
+{
+    QList<QGraphicsPixmapItem*> obsoleteItems;
+
+    for (auto it = items_.begin(); it != items_.end();) {
+        if (visibleKeys.contains(it.key())) {
+            ++it;
+            continue;
+        }
+
+        QGraphicsPixmapItem* item = it.value();
+        it = items_.erase(it);
+
+        if (item && !pendingDeletion_.contains(item)) {
+            pendingDeletion_.insert(item);
+            obsoleteItems.push_back(item);
         }
     }
+
+    if (obsoleteItems.isEmpty())
+        return;
+
+    // Detach obsolete items now, but defer their destruction until
+    // the current event processing has completed.
+    for (QGraphicsPixmapItem* item : obsoleteItems) {
+        if (item->scene())
+            item->scene()->removeItem(item);
+    }
+
+    QTimer::singleShot(0, this, [this, obsoleteItems]() {
+        for (QGraphicsPixmapItem* item : obsoleteItems) {
+            pendingDeletion_.remove(item);
+            delete item;
+        }
+        });
 }
 
 void OSMTileLayer::refresh() {

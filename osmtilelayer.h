@@ -66,4 +66,5 @@ private:
     bool online_;
     bool cacheOnly_;
     int activeRequests_;
+    QSet<QGraphicsPixmapItem*> pendingDeletion_;
 };
