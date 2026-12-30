@@ -185,14 +185,22 @@ void OSMTileLayer::refresh() {
 
     const QRectF visible = view_->mapToScene(view_->viewport()->rect()).boundingRect();
     const double count = std::pow(2.0, zoom);
-    const int minX = qBound(0, static_cast<int>(std::floor((visible.left() + halfWorld) / earthCircumference * count)),
+
+    const int minX = qBound(0, static_cast<int>(
+        std::floor((visible.left() + halfWorld) / earthCircumference * count)),
                             static_cast<int>(count) - 1);
-    const int maxX = qBound(0, static_cast<int>(std::floor((visible.right() + halfWorld) / earthCircumference * count)),
+    const int maxX = qBound(0, static_cast<int>(
+        std::floor((visible.right() + halfWorld) / earthCircumference * count)),
                             static_cast<int>(count) - 1);
-    const int minY = qBound(0, static_cast<int>(std::floor((halfWorld - visible.top()) / earthCircumference * count)),
-                            static_cast<int>(count) - 1);
-    const int maxY = qBound(0, static_cast<int>(std::floor((halfWorld - visible.bottom()) / earthCircumference * count)),
-                            static_cast<int>(count) - 1);
+
+    const int minY = qBound(0, static_cast<int>(
+        std::floor((halfWorld - visible.bottom()) /
+            earthCircumference * count)),
+        static_cast<int>(count) - 1);
+    const int maxY = qBound(0, static_cast<int>(
+        std::floor((halfWorld - visible.top()) /
+            earthCircumference * count)),
+        static_cast<int>(count) - 1);
 
     QSet<QString> visibleKeys;
     QList<Tile> visibleTiles;
