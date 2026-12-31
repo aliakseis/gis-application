@@ -14,6 +14,8 @@
 #include <QTimer>
 #include <QTransform>
 #include <QtMath>
+#include <QThread>
+#include <QApplication>
 
 #include <cmath>
 
@@ -172,6 +174,13 @@ void OSMTileLayer::displayTile(const Tile& tile, const QPixmap& pixmap)
     const double left = -halfWorld + tile.x * tileSize;
     const double top = halfWorld - tile.y * tileSize;
 
+    Q_ASSERT(QThread::currentThread() == qApp->thread());
+
+    Q_ASSERT(std::isfinite(left));
+    Q_ASSERT(std::isfinite(top));
+    Q_ASSERT(std::isfinite(tileSize));
+    Q_ASSERT(tileSize > 0.0);
+
     QTransform transform;
     transform.scale(tileSize / tilePixels, -tileSize / tilePixels);
 
@@ -199,6 +208,7 @@ void OSMTileLayer::enqueueTile(const Tile& tile) {
 
 void OSMTileLayer::removeUnusedTiles(const QSet<QString>& visibleKeys)
 {
+    /*
     for (auto it = items_.begin(); it != items_.end();) {
         if (visibleKeys.contains(it.key())) {
             ++it;
@@ -210,6 +220,7 @@ void OSMTileLayer::removeUnusedTiles(const QSet<QString>& visibleKeys)
 
         scheduleTileItemDeletion(item);
     }
+    //*/
 }
 
 void OSMTileLayer::refresh() {
@@ -280,6 +291,12 @@ void OSMTileLayer::refresh() {
     removeUnusedTiles(visibleKeys);
     if ((online_ || cacheOnly_) && !queue_.isEmpty() && !queueTimer_->isActive())
         queueTimer_->start();
+
+    qDebug() << "OSM tiles:"
+        << "items =" << items_.size()
+        << "visible =" << visibleKeys_.size()
+        << "queued =" << queue_.size()
+        << "active =" << activeRequests_;
 }
 
 void OSMTileLayer::processQueue() {
@@ -366,9 +383,11 @@ void OSMTileLayer::scheduleTileItemDeletion(QGraphicsPixmapItem* item)
 
 void OSMTileLayer::clearTileItems()
 {
+    //*
     const auto items = items_.values();
     items_.clear();
 
     for (QGraphicsPixmapItem* item : items)
         scheduleTileItemDeletion(item);
+    //*/
 }

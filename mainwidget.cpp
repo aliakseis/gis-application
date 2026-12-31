@@ -31,14 +31,15 @@ MainWidget::MainWidget(QWidget *parent)
       trajectoryBeginItem_(nullptr),
       trajectoryEndItem_(nullptr),
       trajectoryLineItem_(nullptr),
-      mode_(ModeTrajectorySelecting),
+      mode_(ModeNone),
       osmTileLayer_(nullptr),
       attributionLabel_(nullptr),
       tileRefreshTimer_(new QTimer(this)) {
     ui->setupUi(this);
     windowToCenter();
 
-    ui->radioTrajectory->setChecked(true);
+    ui->radioNone->setChecked(true);
+    ui->radioTrajectory->setChecked(false);
     ui->radioClipping->setChecked(false);
 
     ui->lineGeoCenterLong->setValidator(new QDoubleValidator(-180, 180, 5));
@@ -476,6 +477,13 @@ void MainWidget::redrawMapAfterChangeCenter() {
 void MainWidget::on_lineGeoCenterLong_editingFinished() { redrawMapAfterChangeCenter(); }
 
 void MainWidget::on_lineGeoCenterLat_editingFinished() { redrawMapAfterChangeCenter(); }
+
+void MainWidget::on_radioNone_clicked() {
+    mode_ = ModeNone;
+    clearTrajectoryItems();
+    clearClippingItems();
+}
+
 
 void MainWidget::on_radioTrajectory_clicked() {
     mode_ = ModeTrajectorySelecting;

@@ -140,12 +140,19 @@
          <number>0</number>
         </property>
         <item>
-         <widget class="QRadioButton" name="radioTrajectory">
+         <widget class="QRadioButton" name="radioNone">
           <property name="text">
-           <string>Trajectory Select</string>
+           <string>None</string>
           </property>
           <property name="checked">
            <bool>true</bool>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QRadioButton" name="radioTrajectory">
+          <property name="text">
+           <string>Trajectory Select</string>
           </property>
          </widget>
         </item>

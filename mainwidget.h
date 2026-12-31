@@ -22,7 +22,7 @@ class QTimer;
 
 class MainWidget : public QWidget {
 
-    enum Mode { ModeTrajectorySelecting, ModeMapClipping };
+    enum Mode { ModeNone, ModeTrajectorySelecting, ModeMapClipping };
 
     Q_OBJECT
 
@@ -37,6 +37,7 @@ class MainWidget : public QWidget {
     void on_pushOpenMap_clicked();
     void on_lineGeoCenterLong_editingFinished();
     void on_lineGeoCenterLat_editingFinished();
+    void on_radioNone_clicked();
     void on_radioTrajectory_clicked();
     void on_radioClipping_clicked();
     void on_pushRestoreMap_clicked();
