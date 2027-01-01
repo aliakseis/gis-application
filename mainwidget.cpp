@@ -375,6 +375,8 @@ void MainWidget::addClippingEndPoint(const QPoint &point) {
     QBrush brush(colorBrush);
 
     clippingRectItem_ = scene_->addRect(clippingRect_, pen, brush);
+    // Keep the selection overlay visible above vector polygons and OSM tiles.
+    clippingRectItem_->setZValue(100000.0);
 }
 
 void MainWidget::clipMap() {
@@ -385,7 +387,15 @@ void MainWidget::clipMap() {
 
     readerConvertDecorator_->clipPolygons(clippingRect_.x(), clippingRect_.y(),
                                           clippingRect_.right(), clippingRect_.bottom());
-    clearMap();
+
+    // Redraw only the vector-map polygons. clearMap() also deletes the
+    // clipping rectangle, but this rectangle is the user's selection overlay
+    // and must remain visible after clipping has been applied.
+    for (QGraphicsPolygonItem *mapItem : mapItems_) {
+        delete mapItem;
+    }
+    mapItems_.clear();
+
     drawMap();
 }
 
