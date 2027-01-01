@@ -14,6 +14,7 @@
 #include <QLabel>
 #include <QTimer>
 #include <QDir>
+#include <QGraphicsEllipseItem>
 
 #include <algorithm>
 #include <cmath>
@@ -367,30 +368,53 @@ void MainWidget::addTrajectoryPoint(const QPoint &point) {
     updateTrajectoryDataGui();
 }
 
-void MainWidget::addTrajectoryPointBegin(const QPointF &point) {
+void MainWidget::addTrajectoryPointBegin(const QPointF& point)
+{
     trajectoryPointBegin_ = GAPoint(point.x(), point.y());
 
-    const double diameter = diameterPrimitives_;
-    trajectoryBeginItem_ = scene_->addEllipse(trajectoryPointBegin_.x() - diameter / 2,
-                                              trajectoryPointBegin_.y() - diameter / 2, diameter,
-                                              diameter, QPen(), QBrush(0x80b3f2));
+    // Keep the marker approximately 12 screen pixels in diameter.
+    const double scale = std::abs(ui->graphicsView->transform().m11());
+    const double diameter = scale > 0.0 ? 12.0 / scale : 12.0;
+
+    trajectoryBeginItem_ = scene_->addEllipse(
+        point.x() - diameter / 2.0,
+        point.y() - diameter / 2.0,
+        diameter,
+        diameter,
+        QPen(Qt::NoPen),
+        QBrush(QColor(0x80, 0xb3, 0xf2)));
+
+    trajectoryBeginItem_->setZValue(100000.0);
 }
 
-void MainWidget::addTrajectoryPointEnd(const QPointF &point) {
+void MainWidget::addTrajectoryPointEnd(const QPointF& point)
+{
     trajectoryPointEnd_ = GAPoint(point.x(), point.y());
 
-    QPen pen(QColor(0x80b3f2), 2);
+    const double scale = std::abs(ui->graphicsView->transform().m11());
+    const double diameter = scale > 0.0 ? 8.0 / scale : 8.0;
+
+    trajectoryEndItem_ = scene_->addEllipse(
+        point.x() - diameter / 2.0,
+        point.y() - diameter / 2.0,
+        diameter,
+        diameter,
+        QPen(Qt::NoPen),
+        QBrush(QColor(0x80, 0xb3, 0xf2)));
+
+    QPen pen(QColor(0x80, 0xb3, 0xf2), 2);
     pen.setStyle(Qt::DotLine);
     pen.setCosmetic(true);
 
-    const double diameter = diameterPrimitives_ / 2.2;
-    trajectoryEndItem_ = scene_->addEllipse(trajectoryPointEnd_.x() - diameter / 2,
-                                            trajectoryPointEnd_.y() - diameter / 2, diameter,
-                                            diameter, QPen(), QBrush(0x80b3f2));
+    trajectoryLineItem_ = scene_->addLine(
+        QLineF(trajectoryPointBegin_.x(),
+            trajectoryPointBegin_.y(),
+            trajectoryPointEnd_.x(),
+            trajectoryPointEnd_.y()),
+        pen);
 
-    QLineF trajectorLineConverted(trajectoryPointBegin_.x(), trajectoryPointBegin_.y(),
-                                  trajectoryPointEnd_.x(), trajectoryPointEnd_.y());
-    trajectoryLineItem_ = scene_->addLine(trajectorLineConverted, pen);
+    trajectoryEndItem_->setZValue(100000.0);
+    trajectoryLineItem_->setZValue(100000.0);
 }
 
 void MainWidget::updateTrajectoryDataGui() {
