@@ -4,7 +4,9 @@
 
 #include "giscoordinatesconverterwebmercator.h"
 
+#include <QApplication>
 #include <QDebug>
+#include <QMouseEvent>
 #include <QDoubleValidator>
 #include <QScrollBar>
 #include <QWheelEvent>
@@ -58,6 +60,7 @@ MainWidget::MainWidget(QWidget *parent)
 
     ui->graphicsView->verticalScrollBar()->installEventFilter(this);
     ui->graphicsView->viewport()->installEventFilter(this);
+    ui->graphicsView->viewport()->setMouseTracking(true);
     ui->graphicsView->installEventFilter(this);
 
     ui->graphicsView->setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform |
@@ -135,72 +138,103 @@ bool MainWidget::processEventViewportMouse(QEvent *event) {
         return true;
     }
 
-    static int lastMousePressPosX;
-    static int lastMousePressPosY;
-    static ulong mousePressTimestamp;
-    static const ulong thresholdTime = 3000;
-    static bool isMousePressed = false;
-
-    int deltaX = 0;
-    int deltaY = 0;
-
-    if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::MouseButtonRelease ||
-        event->type() == QEvent::MouseMove) {
+    if (event->type() == QEvent::MouseButtonPress) {
         auto *mouseEvent = static_cast<QMouseEvent *>(event);
-        const bool leftButtonEvent = mouseEvent->type() == QEvent::MouseMove
-                                         ? (mouseEvent->buttons() & Qt::LeftButton)
-                                         : mouseEvent->button() == Qt::LeftButton;
-        if (leftButtonEvent || mouseEvent->type() == QEvent::MouseMove) {
-            switch (mouseEvent->type()) {
-                case QEvent::MouseButtonPress:
-                    isMousePressed = true;
+        if (mouseEvent->button() == Qt::LeftButton) {
+            leftMousePressed_ = true;
+            mouseDragged_ = false;
+            mousePressPosition_ = mouseEvent->pos();
+            lastMousePosition_ = mouseEvent->pos();
+        }
+        return false;
+    }
 
-                    lastMousePressPosX = mouseEvent->x();
-                    lastMousePressPosY = mouseEvent->y();
-                    mousePressTimestamp = mouseEvent->timestamp();
-                    break;
-                case QEvent::MouseButtonRelease:
-                    isMousePressed = false;
-                    scheduleTileRefresh();
+    if (event->type() == QEvent::MouseMove) {
+        auto *mouseEvent = static_cast<QMouseEvent *>(event);
+        showCursorCoordinates(mouseEvent->pos());
 
-                    if (mouseEvent->timestamp() - mousePressTimestamp < thresholdTime) {
-                        switch (mode_) {
-                            case ModeTrajectorySelecting:
-                                addTrajectoryPoint(mouseEvent->pos());
-                                break;
-                            case ModeMapClipping:
-                                if (clippingRectItem_) {
-                                    clipMap();
-                                } else {
-                                    addClippingBeginPoint(mouseEvent->pos());
-                                }
-                                break;
+        if (leftMousePressed_ && (mouseEvent->buttons() & Qt::LeftButton)) {
+            const QPoint currentPosition = mouseEvent->pos();
+            const int distance =
+                (currentPosition - mousePressPosition_).manhattanLength();
+            const bool crossedDragThreshold =
+                distance >= QApplication::startDragDistance();
+
+            if (crossedDragThreshold) {
+                QPoint delta;
+                if (!mouseDragged_) {
+                    // Include the movement from the original press position
+                    // when the drag threshold is crossed for the first time.
+                    delta = currentPosition - mousePressPosition_;
+                    mouseDragged_ = true;
+                } else {
+                    delta = currentPosition - lastMousePosition_;
+                }
+
+                ui->graphicsView->horizontalScrollBar()->setValue(
+                    ui->graphicsView->horizontalScrollBar()->value() - delta.x());
+                ui->graphicsView->verticalScrollBar()->setValue(
+                    ui->graphicsView->verticalScrollBar()->value() - delta.y());
+                scheduleTileRefresh();
+            }
+
+            lastMousePosition_ = currentPosition;
+        } else if (mode_ == ModeMapClipping && clippingRectItem_) {
+            // Preview the second clipping corner while the mouse is idle.
+            addClippingEndPoint(mouseEvent->pos());
+        }
+        return false;
+    }
+
+    if (event->type() == QEvent::MouseButtonRelease) {
+        auto *mouseEvent = static_cast<QMouseEvent *>(event);
+        if (mouseEvent->button() == Qt::LeftButton && leftMousePressed_) {
+            const QPoint releasePosition = mouseEvent->pos();
+            const bool releaseCrossedDragThreshold =
+                (releasePosition - mousePressPosition_).manhattanLength() >=
+                QApplication::startDragDistance();
+
+            // A release can arrive at a different position without a final
+            // MouseMove event, so include it in the click-versus-drag test.
+            const bool isClick = !mouseDragged_ && !releaseCrossedDragThreshold;
+
+            if (mouseDragged_ || releaseCrossedDragThreshold) {
+                // Apply any final movement between the last MouseMove and
+                // MouseButtonRelease as well.
+                const QPoint delta = mouseDragged_
+                    ? releasePosition - lastMousePosition_
+                    : releasePosition - mousePressPosition_;
+                ui->graphicsView->horizontalScrollBar()->setValue(
+                    ui->graphicsView->horizontalScrollBar()->value() - delta.x());
+                ui->graphicsView->verticalScrollBar()->setValue(
+                    ui->graphicsView->verticalScrollBar()->value() - delta.y());
+            }
+
+            leftMousePressed_ = false;
+            mouseDragged_ = false;
+            scheduleTileRefresh();
+
+            if (isClick) {
+                switch (mode_) {
+                    case ModeTrajectorySelecting:
+                        addTrajectoryPoint(releasePosition);
+                        break;
+                    case ModeMapClipping:
+                        if (clippingRectItem_) {
+                            // Use the actual release position, not the last
+                            // hover-preview position.
+                            addClippingEndPoint(releasePosition);
+                            clipMap();
+                        } else {
+                            addClippingBeginPoint(releasePosition);
                         }
-                    }
-                    break;
-                case QEvent::MouseMove:
-                    showCursorCoordinates(mouseEvent->pos());
-                    if (isMousePressed) {
-                        deltaX = static_cast<int>(mouseEvent->x() - lastMousePressPosX);
-                        deltaY = static_cast<int>(mouseEvent->y() - lastMousePressPosY);
-
-                        ui->graphicsView->horizontalScrollBar()->setValue(
-                            ui->graphicsView->horizontalScrollBar()->value() - deltaX);
-                        ui->graphicsView->verticalScrollBar()->setValue(
-                            ui->graphicsView->verticalScrollBar()->value() - deltaY);
-                        scheduleTileRefresh();
-
-                        lastMousePressPosX = mouseEvent->x();
-                        lastMousePressPosY = mouseEvent->y();
-                    } else if (mode_ == ModeMapClipping && clippingRectItem_) {
-                        addClippingEndPoint(mouseEvent->pos());
-                    }
-
-                    break;
-                default:
-                    break;
+                        break;
+                    case ModeNone:
+                        break;
+                }
             }
         }
+        return false;
     }
 
     return false;
@@ -368,53 +402,38 @@ void MainWidget::addTrajectoryPoint(const QPoint &point) {
     updateTrajectoryDataGui();
 }
 
-void MainWidget::addTrajectoryPointBegin(const QPointF& point)
-{
+void MainWidget::addTrajectoryPointBegin(const QPointF &point) {
     trajectoryPointBegin_ = GAPoint(point.x(), point.y());
 
-    // Keep the marker approximately 12 screen pixels in diameter.
-    const double scale = std::abs(ui->graphicsView->transform().m11());
-    const double diameter = scale > 0.0 ? 12.0 / scale : 12.0;
-
+    // Keep the marker visible at a useful screen size even when no vector map
+    // has been loaded (diameterPrimitives_ is then zero).
+    const double viewScale = std::abs(ui->graphicsView->transform().m11());
+    const double diameter = viewScale > 0.0 ? 12.0 / viewScale : 12.0;
     trajectoryBeginItem_ = scene_->addEllipse(
-        point.x() - diameter / 2.0,
-        point.y() - diameter / 2.0,
-        diameter,
-        diameter,
-        QPen(Qt::NoPen),
-        QBrush(QColor(0x80, 0xb3, 0xf2)));
-
+        point.x() - diameter / 2.0, point.y() - diameter / 2.0,
+        diameter, diameter, QPen(Qt::NoPen), QBrush(QColor(0x80, 0xb3, 0xf2)));
     trajectoryBeginItem_->setZValue(100000.0);
 }
 
-void MainWidget::addTrajectoryPointEnd(const QPointF& point)
-{
+void MainWidget::addTrajectoryPointEnd(const QPointF &point) {
     trajectoryPointEnd_ = GAPoint(point.x(), point.y());
-
-    const double scale = std::abs(ui->graphicsView->transform().m11());
-    const double diameter = scale > 0.0 ? 8.0 / scale : 8.0;
-
-    trajectoryEndItem_ = scene_->addEllipse(
-        point.x() - diameter / 2.0,
-        point.y() - diameter / 2.0,
-        diameter,
-        diameter,
-        QPen(Qt::NoPen),
-        QBrush(QColor(0x80, 0xb3, 0xf2)));
 
     QPen pen(QColor(0x80, 0xb3, 0xf2), 2);
     pen.setStyle(Qt::DotLine);
     pen.setCosmetic(true);
 
-    trajectoryLineItem_ = scene_->addLine(
-        QLineF(trajectoryPointBegin_.x(),
-            trajectoryPointBegin_.y(),
-            trajectoryPointEnd_.x(),
-            trajectoryPointEnd_.y()),
-        pen);
+    const double viewScale = std::abs(ui->graphicsView->transform().m11());
+    const double diameter = viewScale > 0.0 ? 8.0 / viewScale : 8.0;
+    trajectoryEndItem_ = scene_->addEllipse(
+        point.x() - diameter / 2.0, point.y() - diameter / 2.0,
+        diameter, diameter, QPen(Qt::NoPen), QBrush(QColor(0x80, 0xb3, 0xf2)));
+
+    const QLineF trajectoryLine(trajectoryPointBegin_.x(), trajectoryPointBegin_.y(),
+                                trajectoryPointEnd_.x(), trajectoryPointEnd_.y());
+    trajectoryLineItem_ = scene_->addLine(trajectoryLine, pen);
 
     trajectoryEndItem_->setZValue(100000.0);
-    trajectoryLineItem_->setZValue(100000.0);
+    trajectoryLineItem_->setZValue(99999.0);
 }
 
 void MainWidget::updateTrajectoryDataGui() {
@@ -503,6 +522,8 @@ void MainWidget::on_lineGeoCenterLong_editingFinished() { redrawMapAfterChangeCe
 void MainWidget::on_lineGeoCenterLat_editingFinished() { redrawMapAfterChangeCenter(); }
 
 void MainWidget::on_radioNone_clicked() {
+    leftMousePressed_ = false;
+    mouseDragged_ = false;
     mode_ = ModeNone;
     clearTrajectoryItems();
     clearClippingItems();
@@ -510,11 +531,15 @@ void MainWidget::on_radioNone_clicked() {
 
 
 void MainWidget::on_radioTrajectory_clicked() {
+    leftMousePressed_ = false;
+    mouseDragged_ = false;
     mode_ = ModeTrajectorySelecting;
     clearClippingItems();
 }
 
 void MainWidget::on_radioClipping_clicked() {
+    leftMousePressed_ = false;
+    mouseDragged_ = false;
     mode_ = ModeMapClipping;
     clearTrajectoryItems();
 }

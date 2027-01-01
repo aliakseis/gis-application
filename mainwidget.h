@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPoint>
 #include <QWidget>
 #include <QList>
 
@@ -88,4 +89,10 @@ class MainWidget : public QWidget {
     QLabel *attributionLabel_;
     QTimer *tileRefreshTimer_;
     QString offlineTileDirectory_;
+
+    // Mouse interaction state: a click selects; a drag pans the map.
+    QPoint mousePressPosition_;
+    QPoint lastMousePosition_;
+    bool leftMousePressed_ = false;
+    bool mouseDragged_ = false;
 };
