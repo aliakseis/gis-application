@@ -146,6 +146,8 @@ bool MainWidget::processEventViewportMouse(QEvent *event) {
             mousePressPosition_ = mouseEvent->pos();
             lastMousePosition_ = mouseEvent->pos();
         }
+        // Let QWidget/QGraphicsView receive the press so Qt establishes its
+        // normal implicit mouse grab and delivers the matching release.
         return false;
     }
 
@@ -155,32 +157,42 @@ bool MainWidget::processEventViewportMouse(QEvent *event) {
 
         if (leftMousePressed_ && (mouseEvent->buttons() & Qt::LeftButton)) {
             const QPoint currentPosition = mouseEvent->pos();
-            const int distance =
-                (currentPosition - mousePressPosition_).manhattanLength();
-            const bool crossedDragThreshold =
-                distance >= QApplication::startDragDistance();
 
-            if (crossedDragThreshold) {
-                QPoint delta;
-                if (!mouseDragged_) {
-                    // Include the movement from the original press position
-                    // when the drag threshold is crossed for the first time.
-                    delta = currentPosition - mousePressPosition_;
+            if (mode_ == ModeMapClipping) {
+                // Only an active clipping gesture may update the second corner.
+                // A completed rectangle must remain fixed when the mouse moves.
+                if (clippingInProgress_) {
                     mouseDragged_ = true;
-                } else {
-                    delta = currentPosition - lastMousePosition_;
+                    addClippingEndPoint(currentPosition);
                 }
+            } else {
+                const int distance =
+                    (currentPosition - mousePressPosition_).manhattanLength();
+                const bool crossedDragThreshold =
+                    distance >= QApplication::startDragDistance();
 
-                ui->graphicsView->horizontalScrollBar()->setValue(
-                    ui->graphicsView->horizontalScrollBar()->value() - delta.x());
-                ui->graphicsView->verticalScrollBar()->setValue(
-                    ui->graphicsView->verticalScrollBar()->value() - delta.y());
-                scheduleTileRefresh();
+                if (crossedDragThreshold) {
+                    QPoint delta;
+                    if (!mouseDragged_) {
+                        // Include the movement from the original press position
+                        // when the drag threshold is crossed for the first time.
+                        delta = currentPosition - mousePressPosition_;
+                        mouseDragged_ = true;
+                    } else {
+                        delta = currentPosition - lastMousePosition_;
+                    }
+
+                    ui->graphicsView->horizontalScrollBar()->setValue(
+                        ui->graphicsView->horizontalScrollBar()->value() - delta.x());
+                    ui->graphicsView->verticalScrollBar()->setValue(
+                        ui->graphicsView->verticalScrollBar()->value() - delta.y());
+                    scheduleTileRefresh();
+                }
             }
 
             lastMousePosition_ = currentPosition;
-        } else if (mode_ == ModeMapClipping && clippingRectItem_) {
-            // Preview the second clipping corner while the mouse is idle.
+        } else if (mode_ == ModeMapClipping && clippingInProgress_) {
+            // Preview the second clipping corner before the user commits it.
             addClippingEndPoint(mouseEvent->pos());
         }
         return false;
@@ -198,9 +210,10 @@ bool MainWidget::processEventViewportMouse(QEvent *event) {
             // MouseMove event, so include it in the click-versus-drag test.
             const bool isClick = !mouseDragged_ && !releaseCrossedDragThreshold;
 
-            if (mouseDragged_ || releaseCrossedDragThreshold) {
-                // Apply any final movement between the last MouseMove and
-                // MouseButtonRelease as well.
+            if (mode_ != ModeMapClipping &&
+                (mouseDragged_ || releaseCrossedDragThreshold)) {
+                // Only ordinary map dragging pans the view. In clipping mode,
+                // the same movement changes the rectangle's second corner.
                 const QPoint delta = mouseDragged_
                     ? releasePosition - lastMousePosition_
                     : releasePosition - mousePressPosition_;
@@ -214,20 +227,25 @@ bool MainWidget::processEventViewportMouse(QEvent *event) {
             mouseDragged_ = false;
             scheduleTileRefresh();
 
-            if (isClick) {
+            // In clipping mode, the second corner may be click-selected or
+            // drag-selected. A drag is a rectangle operation, not map panning.
+            if (mode_ == ModeMapClipping) {
+                if (clippingInProgress_) {
+                    addClippingEndPoint(releasePosition);
+                    clipMap();
+                    // Stop tracking the pointer. The committed rectangle stays
+                    // visible until the user starts another clipping selection.
+                    clippingInProgress_ = false;
+                } else if (isClick) {
+                    addClippingBeginPoint(releasePosition);
+                }
+            } else if (isClick) {
                 switch (mode_) {
                     case ModeTrajectorySelecting:
                         addTrajectoryPoint(releasePosition);
                         break;
                     case ModeMapClipping:
-                        if (clippingRectItem_) {
-                            // Use the actual release position, not the last
-                            // hover-preview position.
-                            addClippingEndPoint(releasePosition);
-                            clipMap();
-                        } else {
-                            addClippingBeginPoint(releasePosition);
-                        }
+                        // Handled above so clipping has an explicit active state.
                         break;
                     case ModeNone:
                         break;
@@ -359,6 +377,7 @@ void MainWidget::calculateDiameterPrimitives(double sizeFactor) {
 
 void MainWidget::addClippingBeginPoint(const QPoint &point) {
     clippingRect_.setTopLeft(ui->graphicsView->mapToScene(point));
+    clippingInProgress_ = true;
     addClippingEndPoint(point);
 }
 
@@ -534,6 +553,7 @@ void MainWidget::on_lineGeoCenterLat_editingFinished() { redrawMapAfterChangeCen
 void MainWidget::on_radioNone_clicked() {
     leftMousePressed_ = false;
     mouseDragged_ = false;
+    clippingInProgress_ = false;
     mode_ = ModeNone;
     clearTrajectoryItems();
     clearClippingItems();
@@ -543,6 +563,7 @@ void MainWidget::on_radioNone_clicked() {
 void MainWidget::on_radioTrajectory_clicked() {
     leftMousePressed_ = false;
     mouseDragged_ = false;
+    clippingInProgress_ = false;
     mode_ = ModeTrajectorySelecting;
     clearClippingItems();
 }
@@ -550,6 +571,7 @@ void MainWidget::on_radioTrajectory_clicked() {
 void MainWidget::on_radioClipping_clicked() {
     leftMousePressed_ = false;
     mouseDragged_ = false;
+    clippingInProgress_ = false;
     mode_ = ModeMapClipping;
     clearTrajectoryItems();
 }

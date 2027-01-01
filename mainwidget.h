@@ -95,4 +95,5 @@ class MainWidget : public QWidget {
     QPoint lastMousePosition_;
     bool leftMousePressed_ = false;
     bool mouseDragged_ = false;
+    bool clippingInProgress_ = false;
 };
